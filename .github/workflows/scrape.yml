@@ -1,0 +1,62 @@
+name: Scheduled Deal Scraper
+
+on:
+  schedule:
+    # Runs every 30 minutes (UTC). Note: GitHub disables schedules after 60 days of no repo commits.
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: discount-hunter-scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Playwright Chromium
+        run: playwright install --with-deps chromium
+
+      - name: Run scrapers, send Telegram alerts, and sync deals to database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SCRAPER_USER_EMAIL: ${{ secrets.SCRAPER_USER_EMAIL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCOUNT_THRESHOLD: ${{ secrets.DISCOUNT_THRESHOLD || '50' }}
+          PINCODE: ${{ secrets.PINCODE || '500084' }}
+          LAT: ${{ secrets.LAT || '17.4699' }}
+          LNG: ${{ secrets.LNG || '78.3578' }}
+          BB_COOKIE: ${{ secrets.BB_COOKIE }}
+          ZEPTO_COOKIE: ${{ secrets.ZEPTO_COOKIE }}
+          ZEPTO_SESSION_ID: ${{ secrets.ZEPTO_SESSION_ID }}
+          ZEPTO_XSRF_TOKEN: ${{ secrets.ZEPTO_XSRF_TOKEN }}
+          ZEPTO_CSRF_SECRET: ${{ secrets.ZEPTO_CSRF_SECRET }}
+          ZEPTO_STORE_ID: ${{ secrets.ZEPTO_STORE_ID }}
+          BLINKIT_COOKIE: ${{ secrets.BLINKIT_COOKIE }}
+          BLINKIT_AUTH_KEY: ${{ secrets.BLINKIT_AUTH_KEY }}
+          BLINKIT_DEVICE_ID: ${{ secrets.BLINKIT_DEVICE_ID }}
+          INSTAMART_COOKIE: ${{ secrets.INSTAMART_COOKIE }}
+          INSTAMART_STORE_ID: ${{ secrets.INSTAMART_STORE_ID }}
+          INSTAMART_DEVICE_ID: ${{ secrets.INSTAMART_DEVICE_ID }}
+          INSTAMART_MATCHER: ${{ secrets.INSTAMART_MATCHER }}
+          AMAZON_COOKIE: ${{ secrets.AMAZON_COOKIE }}
+          AMAZON_ALM_BRAND_ID: ${{ secrets.AMAZON_ALM_BRAND_ID || 'ctnow' }}
+          FLIPKART_COOKIE: ${{ secrets.FLIPKART_COOKIE }}
+        run: python main.py --once --save-db

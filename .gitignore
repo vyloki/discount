@@ -1,0 +1,31 @@
+# File: .gitignore
+# Location: discount-hunter/.gitignore
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+frontend/.env*
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/tsconfig.tsbuildinfo
+frontend/next-env.d.ts
+
+# Tooling & OS
+.DS_Store
+.playwright-mcp/
+.claude/

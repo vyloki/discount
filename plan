@@ -1,0 +1,252 @@
+# Discount Hunter - Full Stack Implementation Plan
+
+## Executive Summary
+
+Add a complete Next.js frontend with shadcn/ui and a FastAPI REST backend with SQLite database to the existing Discount Hunter project.
+
+---
+
+## Part 1: Current Architecture Analysis
+
+### Existing Components
+- **main.py**: Entry point with `run_bigbasket()`, `run_zepto()`, `run_blinkit()`, `run_instamart()`, `run_all()` functions
+- **core/scheduler.py**: APScheduler-based job runner
+- **core/filter.py**: Discount calculation with `calculate_discount()`, `is_highly_discounted()`, `filter_deals()`
+- **bot/telegram_notifier.py**: Telegram notifications
+- **scrapers/**: bigbasket.py, zepto.py, blinkit.py, instamart.py
+- **All scrapers return**: `[{name, platform, mrp, price, url, image_url}]`
+
+---
+
+## Part 2: Backend Implementation
+
+### 2.1 New Directory Structure
+
+```
+discount_hunter/
+├── api/                          # NEW: FastAPI application
+│   ├── __init__.py
+│   ├── main.py                   # FastAPI app entry point
+│   ├── deps.py                   # Dependencies (auth, database)
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── user.py
+│   │   ├── deal.py
+│   │   └── settings.py
+│   ├── schemas/
+│   │   ├── __init__.py
+│   │   ├── user.py
+│   │   ├── deal.py
+│   │   └── settings.py
+│   ├── routers/
+│   │   ├── __init__.py
+│   │   ├── auth.py
+│   │   ├── deals.py
+│   │   ├── categories.py
+│   │   ├── platforms.py
+│   │   ├── settings.py
+│   │   ├── history.py
+│   │   ├── errors.py
+│   │   ├── scan.py
+│   │   └── user.py
+│   ├── services/
+│   │   ├── __init__.py
+│   │   ├── scraper_integration.py
+│   │   └── deal_service.py
+│   └── config.py
+├── database/
+│   └── discount_hunter.db        # SQLite database
+├── frontend/                     # NEW: Next.js app
+├── requirements.txt              # Updated
+└── main.py                       # Updated
+```
+
+### 2.2 Database Schema (SQLite)
+
+**users** - User accounts
+- id, email, password_hash, name, created_at, updated_at
+
+**user_settings** - User preferences
+- id, user_id, discount_threshold, theme, location_pincode, location_lat, location_lng, notifications_enabled, telegram_chat_id
+
+**user_platform_settings** - Platform-specific settings
+- id, user_id, platform, enabled, categories_enabled (JSON)
+
+**scan_history** - Scan history
+- id, user_id, platform, scan_type, deals_found, started_at, completed_at, status
+
+**errors** - Error log with solutions
+- id, user_id, platform, error_type, error_message, solution, resolved, occurred_at
+
+**deals** - Cached deals
+- id, platform, external_product_id, name, mrp, price, discount_pct, url, image_url, category_id, scraped_at
+
+### 2.3 API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/auth/register` | Register new user |
+| POST | `/api/auth/login` | Login and get JWT |
+| GET | `/api/deals` | Get deals (filters: platform, category, min_discount, search, sort, page) |
+| GET | `/api/categories` | Get all categories |
+| GET | `/api/platforms` | Get platforms with status |
+| GET/PUT | `/api/settings` | Get/update user settings |
+| POST | `/api/scan/trigger` | Manually trigger scan |
+| GET | `/api/history` | Get scan history |
+| GET | `/api/errors` | Get errors with solutions |
+
+### 2.4 Dependencies to Add
+
+```
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+sqlalchemy==2.0.25
+passlib[bcrypt]==1.7.4
+python-jose[cryptography]==3.3.0
+python-multipart==0.0.6
+pydantic==2.5.3
+pydantic-settings==2.1.0
+```
+
+---
+
+## Part 3: Frontend Implementation
+
+### 3.1 Directory Structure
+
+```
+frontend/
+├── src/
+│   ├── app/
+│   │   ├── layout.tsx              # Root layout with providers
+│   │   ├── page.tsx                # Home page
+│   │   ├── globals.css
+│   │   ├── (auth)/                 # Auth routes
+│   │   │   ├── login/page.tsx
+│   │   │   └── register/page.tsx
+│   │   └── (dashboard)/            # Protected routes
+│   │       ├── layout.tsx          # Dashboard with sidebar
+│   │       ├── page.tsx            # Dashboard home
+│   │       ├── deals/page.tsx      # All deals
+│   │       ├── history/page.tsx    # Scan history
+│   │       ├── errors/page.tsx     # Errors & solutions
+│   │       └── settings/
+│   │           ├── page.tsx        # General settings
+│   │           ├── profile/page.tsx
+│   │           └── platforms/page.tsx
+│   ├── components/
+│   │   ├── ui/                     # shadcn/ui components
+│   │   ├── layout/
+│   │   │   ├── sidebar.tsx
+│   │   │   ├── header.tsx
+│   │   │   └── theme-toggle.tsx
+│   │   ├── deals/
+│   │   │   ├── deal-card.tsx
+│   │   │   └── deal-filters.tsx
+│   │   └── settings/
+│   ├── lib/
+│   │   ├── api.ts                  # API client
+│   │   ├── auth.ts                 # Auth utilities
+│   │   └── utils.ts
+│   ├── hooks/
+│   │   ├── use-deals.ts
+│   │   ├── use-settings.ts
+│   │   └── use-auth.ts
+│   └── providers/
+│       ├── auth-provider.tsx
+│       └── theme-provider.tsx
+```
+
+### 3.2 Tech Stack
+
+- Next.js 14 (App Router)
+- Tailwind CSS + shadcn/ui
+- TanStack Query for server state
+- Zustand for client state
+- React Hook Form + Zod for forms
+- Lucide React for icons
+
+### 3.3 Features
+
+1. **Dashboard** - Stats cards, recent deals, platform overview
+2. **Deals** - Filter by platform/category, search, pagination
+3. **Settings** - Profile, theme toggle (light/dark), notifications
+4. **Platform Settings** - Enable/disable platforms, select categories
+5. **Location** - Pincode/LAT/LNG settings
+6. **History** - Past scans with deals found
+7. **Errors** - Platform errors with solutions (cookie expired, rate limited, etc.)
+
+---
+
+## Part 4: Implementation Sequence
+
+### Week 1: Backend
+1. Set up `api/` structure, models, database
+2. Implement JWT authentication
+3. Build deals/categories/platforms endpoints
+4. Integrate scrapers with database
+
+### Week 2: Frontend Foundation
+1. Initialize Next.js with Tailwind + shadcn/ui
+2. Create login/register pages
+3. Build dashboard layout with sidebar
+
+### Week 3: Dashboard Features
+1. Deals page with filters and cards
+2. Settings pages (profile, preferences)
+3. Platform settings with category selection
+
+### Week 4: History, Errors, Polish
+1. Scan history page
+2. Errors page with solutions
+3. Loading states, responsive design, dark mode
+
+---
+
+## Part 5: Connecting Scraper to API
+
+Modify `main.py` to save deals to database:
+
+```python
+def run_bigbasket():
+    from scrapers.bigbasket import scrape
+    from api.services.deal_service import save_deals_to_db
+
+    deals = scrape(threshold=DISCOUNT_THRESHOLD)
+    save_deals_to_db(deals, "bigbasket")
+
+    for deal in deals:
+        send_alert(deal)
+    send_summary("BigBasket", len(deals), DISCOUNT_THRESHOLD)
+    return len(deals)
+```
+
+---
+
+## Environment Variables
+
+**Backend (.env):**
+```
+DATABASE_URL=sqlite:///./database/discount_hunter.db
+SECRET_KEY=your-secret-key-min-32-chars
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=60
+API_HOST=0.0.0.0
+API_PORT=8000
+CORS_ORIGINS=http://localhost:3000
+```
+
+**Frontend (.env.local):**
+```
+NEXT_PUBLIC_API_URL=http://localhost:8000/api
+```
+
+---
+
+## Verification
+
+1. Run backend: `uvicorn api.main:app --reload`
+2. Run frontend: `npm run dev`
+3. Register user, login
+4. View deals, change settings, trigger scan
+5. Verify dark mode toggle works

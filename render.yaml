@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: discount-hunter-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL
+        sync: false
+      - key: MONGODB_DB
+        value: discount_hunter
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: CORS_ORIGIN_REGEX
+        value: ^https://.*\.(vercel\.app|onrender\.com)$
+      - key: DISCOUNT_THRESHOLD
+        value: "50"
+      - key: PINCODE
+        value: "500084"
+      - key: LAT
+        value: "17.4699"
+      - key: LNG
+        value: "78.3578"
