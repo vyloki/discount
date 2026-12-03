@@ -14,10 +14,11 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Local databases
+# Local databases & runtime state
 *.db
 *.sqlite
 *.sqlite3
+.sent_deals_state.json
 
 # Frontend
 frontend/node_modules/

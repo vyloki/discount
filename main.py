@@ -7,7 +7,8 @@ import importlib
 import logging
 import os
 from dotenv import load_dotenv
-from bot.telegram_notifier import send_alert, send_summary
+from bot.telegram_notifier import send_unique_deals_batch
+from core.deal_tracker import commit_platform_snapshot, filter_unique_deals
 
 load_dotenv()
 
@@ -25,38 +26,57 @@ PLATFORMS = [
 ]
 
 
-def _run_platform(module_path: str, display_name: str) -> list[dict]:
-    """Run one scraper module and dispatch Telegram alerts + summary."""
+def _run_platform(
+    module_path: str,
+    display_name: str,
+    platform_key: str | None = None,
+) -> tuple[list[dict], int]:
+    """Run one scraper module and send Telegram alerts only for unique/new deals."""
     scraper_mod = importlib.import_module(module_path)
     deals = scraper_mod.scrape(threshold=DISCOUNT_THRESHOLD)
-    for deal in deals:
-        send_alert(deal)
-    send_summary(display_name, len(deals), DISCOUNT_THRESHOLD)
-    return deals
+    key = platform_key or module_path.rsplit(".", 1)[-1]
+
+    unique_deals, deduped_current, prev_map = filter_unique_deals(key, deals)
+    if unique_deals:
+        sent_count, failed_keys = send_unique_deals_batch(
+            display_name,
+            unique_deals,
+            len(deduped_current),
+            DISCOUNT_THRESHOLD,
+        )
+    else:
+        sent_count = 0
+        failed_keys = set()
+        logging.info(
+            f"[{display_name}] No new unique deals (fetched={len(deduped_current)}) — skipping Telegram notification."
+        )
+
+    commit_platform_snapshot(key, deduped_current, prev_map, failed_keys=failed_keys)
+    return deals, sent_count
 
 
 def run_bigbasket():
-    return len(_run_platform("scrapers.bigbasket", "BigBasket"))
+    return len(_run_platform("scrapers.bigbasket", "BigBasket", "bigbasket")[0])
 
 
 def run_zepto():
-    return len(_run_platform("scrapers.zepto", "Zepto"))
+    return len(_run_platform("scrapers.zepto", "Zepto", "zepto")[0])
 
 
 def run_blinkit():
-    return len(_run_platform("scrapers.blinkit", "Blinkit"))
+    return len(_run_platform("scrapers.blinkit", "Blinkit", "blinkit")[0])
 
 
 def run_instamart():
-    return len(_run_platform("scrapers.instamart", "Instamart"))
+    return len(_run_platform("scrapers.instamart", "Instamart", "instamart")[0])
 
 
 def run_amazon():
-    return len(_run_platform("scrapers.amazon", "Amazon"))
+    return len(_run_platform("scrapers.amazon", "Amazon", "amazon")[0])
 
 
 def run_flipkart_minutes():
-    return len(_run_platform("scrapers.flipkart_minutes", "Flipkart Minutes"))
+    return len(_run_platform("scrapers.flipkart_minutes", "Flipkart Minutes", "flipkart_minutes")[0])
 
 
 def _resolve_db_user_id() -> int | None:
@@ -115,10 +135,12 @@ def run_all(save_db: bool = False):
             logging.error(f"[DB Init] Could not initialize database: {db_init_err}")
 
     total = 0
+    total_sent = 0
     for key, module_path, name in PLATFORMS:
         try:
-            deals = _run_platform(module_path, name)
+            deals, sent_count = _run_platform(module_path, name, key)
             total += len(deals)
+            total_sent += sent_count
             if save_db and target_user_id is not None:
                 _save_deals_sync(target_user_id, key, deals)
         except Exception as e:
@@ -128,7 +150,7 @@ def run_all(save_db: bool = False):
                     _record_error_sync(target_user_id, key, e)
                 except Exception as db_err:
                     logging.error(f"[{name}] Failed to record error log in DB: {db_err}")
-    logging.info(f"Cycle complete. Total deals: {total}")
+    logging.info(f"Cycle complete. Total deals: {total} | Unique Telegram alerts sent: {total_sent}")
     return total
 
 

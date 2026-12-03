@@ -1,54 +1,50 @@
 # File: bot/telegram_notifier.py
 # Location: discount-hunter/bot/telegram_notifier.py
 # Purpose: Sends formatted deal alerts to your Telegram chat.
-#          Called by every scraper when a discounted product is found.
+#          Called by every scraper / scheduler when unique discounted products are found.
 
 import asyncio
+import concurrent.futures
+import html
+import logging
 import os
 from dotenv import load_dotenv
 from telegram import Bot
-import concurrent.futures
-from telegram.error import TelegramError
+from telegram.error import RetryAfter, TelegramError
 
-# Load environment variables from .env file
-# This reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID into os.environ
+from core.deal_tracker import deal_identity_key
+
 load_dotenv()
 
-# Read values from environment. These are set in .env
+# Prevent httpx INFO logs from printing Telegram bot token in API request URLs
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 PINCODE = os.getenv("PINCODE", "500084")
 
 
+def _get_credentials() -> tuple[str, str, str]:
+    """Resolve Telegram credentials and pincode, preferring current environment values."""
+    token = (os.getenv("TELEGRAM_BOT_TOKEN") or BOT_TOKEN or "").strip()
+    chat_id = (os.getenv("TELEGRAM_CHAT_ID") or CHAT_ID or "").strip()
+    pincode = (os.getenv("PINCODE") or PINCODE or "500084").strip()
+    return token, chat_id, pincode
+
+
 def format_deal_message(product: dict) -> str:
     """
-    Takes a product dictionary and returns a nicely formatted Telegram message.
-
-    Expected product dict keys:
-        name        (str)  : Product name, e.g. "Amul Butter 500g"
-        platform    (str)  : Source app, e.g. "BigBasket"
-        mrp         (float): Original price, e.g. 280.0
-        price       (float): Discounted price, e.g. 120.0
-        discount_pct(float): Discount percentage, e.g. 57.14
-        url         (str)  : Product URL (optional, use "" if not available)
-        image_url   (str)  : Product image URL (optional)
-
-    Returns:
-        A string with Telegram HTML formatting tags.
-
-    Why HTML formatting?
-        Telegram bots support HTML tags like <b>, <i>, <code>.
-        We use parse_mode="HTML" when sending so these render properly.
+    Takes a product dictionary and returns a nicely formatted Telegram HTML message.
+    Escapes dynamic text so characters like '&', '<', '>' do not break HTML parsing.
     """
-    name = product.get("name", "Unknown Product")
-    platform = product.get("platform", "Unknown")
-    mrp = product.get("mrp", 0)
-    price = product.get("price", 0)
-    discount_pct = product.get("discount_pct", 0)
-    url = product.get("url", "")
+    name = html.escape(str(product.get("name", "Unknown Product")), quote=False)
+    platform = html.escape(str(product.get("platform", "Unknown")), quote=False)
+    mrp = float(product.get("mrp", 0) or 0)
+    price = float(product.get("price", 0) or 0)
+    discount_pct = float(product.get("discount_pct", 0) or 0)
+    raw_url = str(product.get("url") or "").strip()
     saved = mrp - price
 
-    # Build the message string using f-string
     message = (
         f"🔥 <b>DEAL ALERT — {platform}</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -59,62 +55,63 @@ def format_deal_message(product: dict) -> str:
         f"💵 You save: ₹{saved:.0f}\n"
     )
 
-    # Only add URL line if a URL was provided
-    if url:
-        message += f"\n🔗 <a href='{url}'>View Product</a>\n"
+    if raw_url:
+        safe_url = html.escape(raw_url, quote=True)
+        message += f"\n🔗 <a href='{safe_url}'>View Product</a>\n"
 
     message += "━━━━━━━━━━━━━━━━━━━━"
     return message
 
 
+async def _send_html_message(
+    bot: Bot,
+    chat_id: str,
+    text: str,
+    *,
+    disable_web_page_preview: bool = False,
+) -> bool:
+    """Send a Telegram HTML message with one RetryAfter flood-control retry."""
+    for attempt in range(2):
+        try:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                parse_mode="HTML",
+                disable_web_page_preview=disable_web_page_preview,
+            )
+            return True
+        except RetryAfter as exc:
+            if attempt == 0:
+                delay = min(float(exc.retry_after) + 0.5, 30.0)
+                await asyncio.sleep(delay)
+                continue
+            print(f"[TELEGRAM ERROR] Rate limited: {exc}")
+            return False
+        except TelegramError as exc:
+            print(f"[TELEGRAM ERROR] {exc}")
+            return False
+        except Exception as exc:
+            print(f"[UNEXPECTED ERROR] {exc}")
+            return False
+    return False
+
+
 async def send_alert_async(product: dict) -> bool:
-    """
-    Async function that actually sends the message to Telegram.
-
-    Args:
-        product: dict with product details (see format_deal_message)
-
-    Returns:
-        True if message sent successfully, False if failed
-
-    Why async?
-        python-telegram-bot v20+ is fully async. Using async here
-        avoids blocking the main thread while waiting for Telegram's API.
-    """
-    # Check if token and chat_id are loaded
-    if not BOT_TOKEN:
+    """Send a single deal alert asynchronously to Telegram."""
+    token, chat_id, _ = _get_credentials()
+    if not token:
         print("[ERROR] TELEGRAM_BOT_TOKEN not found in .env")
         return False
-    if not CHAT_ID:
+    if not chat_id:
         print("[ERROR] TELEGRAM_CHAT_ID not found in .env")
         return False
 
-    try:
-        # Create a Bot instance using the token
-        bot = Bot(token=BOT_TOKEN)
-
-        # Format the message
-        message = format_deal_message(product)
-
-        # Send it. parse_mode="HTML" enables <b>, <s>, <a> tags
-        await bot.send_message(
-            chat_id=CHAT_ID,
-            text=message,
-            parse_mode="HTML",
-            disable_web_page_preview=False  # Shows link preview if URL present
-        )
-
+    bot = Bot(token=token)
+    message = format_deal_message(product)
+    sent = await _send_html_message(bot, chat_id, message, disable_web_page_preview=False)
+    if sent:
         print(f"[TELEGRAM] Sent alert for: {product.get('name', '?')}")
-        return True
-
-    except TelegramError as e:
-        # Telegram-specific errors (wrong token, chat not found, etc.)
-        print(f"[TELEGRAM ERROR] {e}")
-        return False
-    except Exception as e:
-        # Any other unexpected error
-        print(f"[UNEXPECTED ERROR] {e}")
-        return False
+    return sent
 
 
 def _run_coroutine(coro):
@@ -127,41 +124,115 @@ def _run_coroutine(coro):
     if loop and loop.is_running():
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             return pool.submit(asyncio.run, coro).result()
-    else:
-        return asyncio.run(coro)
+    return asyncio.run(coro)
 
 
 def send_alert(product: dict) -> bool:
-    """
-    Synchronous wrapper for send_alert_async.
-    Safe to call from sync code and inside async threads.
-    """
+    """Synchronous wrapper for send_alert_async."""
     return _run_coroutine(send_alert_async(product))
 
 
-async def send_summary_async(platform: str, count: int, threshold: int) -> bool:
+async def send_summary_async(
+    platform: str,
+    count: int,
+    threshold: int,
+    *,
+    total_active: int | None = None,
+) -> bool:
     """Async function to send summary notification."""
-    if not BOT_TOKEN or not CHAT_ID:
+    token, chat_id, pincode = _get_credentials()
+    if not token or not chat_id:
         return False
+
+    safe_platform = html.escape(str(platform), quote=False)
+    safe_pincode = html.escape(str(pincode), quote=False)
+    if total_active is not None and total_active > count:
+        detail_line = (
+            f"Found <b>{count}</b> new unique deals (out of {total_active} active) "
+            f"with ≥{threshold}% discount\n"
+        )
+    else:
+        detail_line = f"Found <b>{count}</b> products with ≥{threshold}% discount\n"
 
     message = (
-        f"📊 <b>{platform} Scan Done</b>\n"
-        f"Found <b>{count}</b> products with ≥{threshold}% discount\n"
-        f"Pincode: {PINCODE}"
+        f"📊 <b>{safe_platform} Scan Done</b>\n"
+        f"{detail_line}"
+        f"Pincode: {safe_pincode}"
     )
 
-    try:
-        bot = Bot(token=BOT_TOKEN)
-        await bot.send_message(chat_id=CHAT_ID, text=message, parse_mode="HTML")
-        return True
-    except Exception as e:
-        print(f"[TELEGRAM ERROR] {e}")
-        return False
+    bot = Bot(token=token)
+    return await _send_html_message(bot, chat_id, message, disable_web_page_preview=True)
 
 
-def send_summary(platform: str, count: int, threshold: int) -> None:
+def send_summary(
+    platform: str,
+    count: int,
+    threshold: int,
+    *,
+    total_active: int | None = None,
+) -> None:
+    """Sends a summary message after each scraper run."""
+    _run_coroutine(send_summary_async(platform, count, threshold, total_active=total_active))
+
+
+async def send_unique_deals_batch_async(
+    platform: str,
+    unique_deals: list[dict],
+    total_deals: int,
+    threshold: int,
+) -> tuple[int, set[str]]:
     """
-    Sends a summary message after each scraper run.
-    Useful for knowing the bot is alive even when no deals found.
+    Send alerts only for unique/new deals and one summary when at least one deal was sent.
+    Sends zero messages if unique_deals is empty.
     """
-    _run_coroutine(send_summary_async(platform, count, threshold))
+    if not unique_deals:
+        return 0, set()
+
+    token, chat_id, pincode = _get_credentials()
+    if not token or not chat_id:
+        if not token:
+            print("[ERROR] TELEGRAM_BOT_TOKEN not found in .env")
+        if not chat_id:
+            print("[ERROR] TELEGRAM_CHAT_ID not found in .env")
+        return 0, {deal_identity_key(deal) for deal in unique_deals}
+
+    bot = Bot(token=token)
+    sent_count = 0
+    failed_keys: set[str] = set()
+
+    for idx, deal in enumerate(unique_deals):
+        message = format_deal_message(deal)
+        ok = await _send_html_message(bot, chat_id, message, disable_web_page_preview=False)
+        if ok:
+            sent_count += 1
+            print(f"[TELEGRAM] Sent unique alert for: {deal.get('name', '?')}")
+        else:
+            failed_keys.add(deal_identity_key(deal))
+        if idx < len(unique_deals) - 1:
+            await asyncio.sleep(0.1)
+
+    if sent_count > 0:
+        safe_platform = html.escape(str(platform), quote=False)
+        safe_pincode = html.escape(str(pincode), quote=False)
+        extra = f" (out of {total_deals} active)" if total_deals > sent_count else ""
+        summary_msg = (
+            f"📊 <b>{safe_platform} Scan Done</b>\n"
+            f"Sent <b>{sent_count}</b> new unique deal{'s' if sent_count != 1 else ''}{extra} "
+            f"with ≥{threshold}% discount\n"
+            f"Pincode: {safe_pincode}"
+        )
+        await _send_html_message(bot, chat_id, summary_msg, disable_web_page_preview=True)
+
+    return sent_count, failed_keys
+
+
+def send_unique_deals_batch(
+    platform: str,
+    unique_deals: list[dict],
+    total_deals: int,
+    threshold: int,
+) -> tuple[int, set[str]]:
+    """Synchronous wrapper for send_unique_deals_batch_async."""
+    return _run_coroutine(
+        send_unique_deals_batch_async(platform, unique_deals, total_deals, threshold)
+    )
