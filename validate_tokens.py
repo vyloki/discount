@@ -7,15 +7,17 @@ Run: python validate_tokens.py
 import os
 from dotenv import load_dotenv
 
+from core.cookie_manager import get_cookie
+
 load_dotenv()
 
 def check_bigbasket():
     print("=" * 60)
     print("  Checking BigBasket Session (BB_COOKIE)...")
     print("=" * 60)
-    bb_cookie = os.getenv("BB_COOKIE", "").strip()
+    bb_cookie = get_cookie("bigbasket")
     if not bb_cookie:
-        print("✗ BB_COOKIE is missing in .env")
+        print("✗ BB_COOKIE is missing in vault or .env")
         return False
 
     from scrapers.bigbasket import create_session, validate_cookie, fetch_products_page, parse_product
@@ -42,9 +44,9 @@ def check_zepto():
     print("\n" + "=" * 60)
     print("  Checking Zepto Session (ZEPTO_COOKIE)...")
     print("=" * 60)
-    zepto_cookie = os.getenv("ZEPTO_COOKIE", "").strip()
+    zepto_cookie = get_cookie("zepto")
     if not zepto_cookie:
-        print("✗ ZEPTO_COOKIE is missing in .env")
+        print("✗ ZEPTO_COOKIE is missing in vault or .env")
         return False
 
     from scrapers.zepto import create_session, validate_session
@@ -64,10 +66,10 @@ def check_blinkit():
     print("\n" + "=" * 60)
     print("  Checking Blinkit Session (BLINKIT_COOKIE)...")
     print("=" * 60)
-    blinkit_cookie = os.getenv("BLINKIT_COOKIE", "").strip()
+    blinkit_cookie = get_cookie("blinkit")
     if not blinkit_cookie:
-        print("✗ BLINKIT_COOKIE is missing in .env")
-        print("  To enable Blinkit: Copy Cookie header from blinkit.com in Chrome DevTools")
+        print("✗ BLINKIT_COOKIE is missing in vault or .env")
+        print("  To enable Blinkit: Sync from Chrome extension or paste Cookie in Settings")
         return False
 
     from scrapers.blinkit import validate_session, fetch_url
@@ -92,10 +94,10 @@ def check_instamart():
     print("\n" + "=" * 60)
     print("  Checking Swiggy Instamart Session (INSTAMART_COOKIE)...")
     print("=" * 60)
-    instamart_cookie = os.getenv("INSTAMART_COOKIE", "").strip()
+    instamart_cookie = get_cookie("instamart")
     if not instamart_cookie:
-        print("✗ INSTAMART_COOKIE is missing in .env")
-        print("  To enable Instamart: Copy Cookie header from swiggy.com/instamart in Chrome DevTools")
+        print("✗ INSTAMART_COOKIE is missing in vault or .env")
+        print("  To enable Instamart: Sync from Chrome extension or paste Cookie in Settings")
         return False
 
     from scrapers.instamart import validate_session
@@ -115,9 +117,9 @@ def check_amazon():
     print("\n" + "=" * 60)
     print("  Checking Amazon Fresh / Now Session (AMAZON_COOKIE)...")
     print("=" * 60)
-    amazon_cookie = os.getenv("AMAZON_COOKIE", "").strip()
+    amazon_cookie = get_cookie("amazon")
     if not amazon_cookie:
-        print("✗ AMAZON_COOKIE is missing in .env")
+        print("✗ AMAZON_COOKIE is missing in vault or .env")
         print("  Note: Guest grocery fallback works, but hyperlocal Amazon Fresh/Now requires AMAZON_COOKIE")
         return False
 
@@ -138,9 +140,9 @@ def check_flipkart_minutes():
     print("\n" + "=" * 60)
     print("  Checking Flipkart Minutes Session (FLIPKART_COOKIE)...")
     print("=" * 60)
-    flipkart_cookie = os.getenv("FLIPKART_COOKIE", "").strip()
+    flipkart_cookie = get_cookie("flipkart_minutes")
     if not flipkart_cookie:
-        print("✗ FLIPKART_COOKIE is missing in .env (guest Chrome pincode fallback will be tested)")
+        print("✗ FLIPKART_COOKIE is missing in vault or .env (guest Chrome pincode fallback will be tested)")
 
     from scrapers.flipkart_minutes import validate_session
     try:

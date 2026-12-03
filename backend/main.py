@@ -17,6 +17,7 @@ from .routes.deals_routes import reclassify_active_deals, router as deals_router
 from .routes.errors_routes import router as errors_router
 from .routes.history_routes import router as history_router
 from .routes.search_routes import router as search_router
+from .routes.sessions_routes import router as sessions_router
 from .scraper_service import (
     PLATFORM_ALIASES,
     SUPPORTED_SCRAPERS,
@@ -91,10 +92,11 @@ def _build_cors_origins() -> list[str]:
     return origins
 
 
-CORS_ORIGIN_REGEX = (
+_base_cors_regex = (
     (os.getenv("CORS_ORIGIN_REGEX") or "").strip()
     or r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 )
+CORS_ORIGIN_REGEX = rf"(?:{_base_cors_regex})|^chrome-extension://.*$"
 
 
 @asynccontextmanager
@@ -228,6 +230,7 @@ for _api_prefix in ("", "/api"):
     app.include_router(history_router, prefix=f"{_api_prefix}/history")
     app.include_router(errors_router, prefix=f"{_api_prefix}/errors")
     app.include_router(search_router, prefix=f"{_api_prefix}/search")
+    app.include_router(sessions_router, prefix=f"{_api_prefix}/sessions")
     app.include_router(scrape_router, prefix=_api_prefix)
 
 

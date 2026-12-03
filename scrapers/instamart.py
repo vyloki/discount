@@ -15,6 +15,7 @@ import logging
 from dotenv import load_dotenv
 
 from core.browser import chromium_launch_options
+from core.cookie_manager import get_cookie, get_extra, parse_cookie_header
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -38,6 +39,42 @@ CATEGORIES = [
     ("Dairy, Bread and Eggs", "Dairy, Bread and Eggs"),
     ("Meat and Seafood", "Meat and Seafood"),
 ]
+
+
+def _get_cookie() -> str:
+    return get_cookie("instamart", fallback=INSTAMART_COOKIE)
+
+
+def _get_store_id() -> str:
+    return get_extra("instamart", "store_id", INSTAMART_STORE_ID)
+
+
+def _get_device_id() -> str:
+    return get_extra("instamart", "device_id", INSTAMART_DEVICE_ID)
+
+
+def _get_matcher() -> str:
+    return get_extra("instamart", "matcher", INSTAMART_MATCHER)
+
+
+def _build_playwright_cookies() -> list[dict]:
+    cookies = [{
+        "name": "userLocation",
+        "value": f"%7B%22lat%22%3A{LAT}%2C%22lng%22%3A{LNG}%2C%22address%22%3A%22Silpa%20Park%2C%20Hafeezpet%2C%20Hyderabad%2C%20Telangana%20{PINCODE}%2C%20India%22%7D",
+        "domain": ".swiggy.com",
+        "path": "/",
+    }]
+    raw_cookie = _get_cookie()
+    if raw_cookie:
+        for name, value in parse_cookie_header(raw_cookie).items():
+            if name != "userLocation":
+                cookies.append({
+                    "name": name,
+                    "value": value,
+                    "domain": ".swiggy.com",
+                    "path": "/",
+                })
+    return cookies
 
 
 def parse_product(raw: dict) -> dict | None:
@@ -131,15 +168,11 @@ def validate_session() -> bool:
             context = browser.new_context(
                 user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
             )
-            context.add_cookies([{
-                "name": "userLocation",
-                "value": f"%7B%22lat%22%3A{LAT}%2C%22lng%22%3A{LNG}%2C%22address%22%3A%22Silpa%20Park%2C%20Hafeezpet%2C%20Hyderabad%2C%20Telangana%20{PINCODE}%2C%20India%22%7D",
-                "domain": ".swiggy.com",
-                "path": "/"
-            }])
+            context.add_cookies(_build_playwright_cookies())
             page = context.new_page()
+            store_id = _get_store_id()
             page.goto(
-                f"{BASE_URL}/instamart/category-listing?categoryName=Fresh%20Vegetables&storeId={INSTAMART_STORE_ID}&offset=0&filterName=&taxonomyType=Speciality%20taxonomy%201&showAgeConsent=false",
+                f"{BASE_URL}/instamart/category-listing?categoryName=Fresh%20Vegetables&storeId={store_id}&offset=0&filterName=&taxonomyType=Speciality%20taxonomy%201&showAgeConsent=false",
                 wait_until="networkidle",
                 timeout=25000
             )
@@ -153,7 +186,7 @@ def validate_session() -> bool:
                 } catch (e) {
                     return { status: 0, ok: false };
                 }
-            }""", INSTAMART_STORE_ID)
+            }""", store_id)
 
             browser.close()
             if res.get("ok"):
@@ -165,18 +198,19 @@ def validate_session() -> bool:
     # Method 2: curl_cffi direct HTTP check
     try:
         from curl_cffi import requests as cffi_requests
+        store_id = _get_store_id()
         headers = {
             "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
             "accept": "*/*",
             "content-type": "application/json",
-            "cookie": INSTAMART_COOKIE,
-            "matcher": INSTAMART_MATCHER,
-            "x-device-id": INSTAMART_DEVICE_ID,
-            "referer": f"{BASE_URL}/instamart/category-listing?categoryName=Fresh%20Vegetables&storeId={INSTAMART_STORE_ID}",
+            "cookie": _get_cookie(),
+            "matcher": _get_matcher(),
+            "x-device-id": _get_device_id(),
+            "referer": f"{BASE_URL}/instamart/category-listing?categoryName=Fresh%20Vegetables&storeId={store_id}",
         }
         r = cffi_requests.get(
             API_CATEGORY,
-            params={"categoryName": "Fresh Vegetables", "taxonomyType": "Speciality taxonomy 1", "offset": "0", "storeId": INSTAMART_STORE_ID},
+            params={"categoryName": "Fresh Vegetables", "taxonomyType": "Speciality taxonomy 1", "offset": "0", "storeId": store_id},
             headers=headers,
             impersonate="chrome124",
             timeout=10
@@ -275,17 +309,13 @@ def _scrape_via_playwright(threshold: int = 50) -> list:
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
         )
         _block_heavy_assets(context)
-        # Pre-seed user location cookie for Hyderabad dark store
-        context.add_cookies([{
-            "name": "userLocation",
-            "value": f"%7B%22lat%22%3A{LAT}%2C%22lng%22%3A{LNG}%2C%22address%22%3A%22Silpa%20Park%2C%20Hafeezpet%2C%20Hyderabad%2C%20Telangana%20{PINCODE}%2C%20India%22%7D",
-            "domain": ".swiggy.com",
-            "path": "/"
-        }])
+        # Pre-seed user location and synced cookies for Hyderabad dark store
+        context.add_cookies(_build_playwright_cookies())
 
+        store_id = _get_store_id()
         page = context.new_page()
         # Navigate to category listing to complete AWS WAF challenge once
-        start_url = f"{BASE_URL}/instamart/category-listing?categoryName=Fresh%20Vegetables&storeId={INSTAMART_STORE_ID}&offset=0&filterName=&taxonomyType=Speciality%20taxonomy%201&showAgeConsent=false"
+        start_url = f"{BASE_URL}/instamart/category-listing?categoryName=Fresh%20Vegetables&storeId={store_id}&offset=0&filterName=&taxonomyType=Speciality%20taxonomy%201&showAgeConsent=false"
         page.goto(start_url, wait_until="networkidle", timeout=30000)
 
         # Fetch all categories concurrently inside the authenticated Chrome session
@@ -300,7 +330,7 @@ def _scrape_via_playwright(threshold: int = 50) -> list:
                     return { catName, ok: false, data: {} };
                 }
             }));
-        }""", {"catNames": cat_names, "storeId": INSTAMART_STORE_ID})
+        }""", {"catNames": cat_names, "storeId": store_id})
 
         seen_urls: set[str] = set()
         for resp in responses or []:

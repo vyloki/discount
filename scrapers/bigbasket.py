@@ -24,6 +24,8 @@ import os
 import json
 from dotenv import load_dotenv
 
+from core.cookie_manager import get_cookie
+
 load_dotenv()
 
 BASE_URL     = "https://www.bigbasket.com"
@@ -71,14 +73,19 @@ CATEGORIES = [
 ]
 
 
+def _get_cookie() -> str:
+    return get_cookie("bigbasket", fallback=BB_COOKIE)
+
+
 def _build_session_headers() -> dict:
     """Builds authenticated HTTP/2 headers for BigBasket."""
-    if not BB_COOKIE:
-        raise ValueError("BB_COOKIE not set in .env — cannot create authenticated session")
+    cookie = _get_cookie()
+    if not cookie:
+        raise ValueError("BB_COOKIE not set in vault or .env — cannot create authenticated session")
 
     import uuid
     headers = dict(HEADERS)
-    headers["cookie"] = BB_COOKIE
+    headers["cookie"] = cookie
     headers["x-tracker"] = str(uuid.uuid4())
     return headers
 
@@ -421,6 +428,7 @@ async def _fetch_products_page_async(
 async def _scrape_async(threshold: int) -> list:
     """Validates on the first category page (no duplicate call) and scrapes remaining pages concurrently."""
     from core.filter import filter_deals
+    from core.service_hours import StoreClosedError
 
     try:
         import brotli  # noqa: F401
@@ -435,7 +443,7 @@ async def _scrape_async(threshold: int) -> list:
         # Validate and parse CATEGORIES[0] page 1 in one call (avoids duplicate validation request)
         first_cat_name, first_slug, first_ref = CATEGORIES[0]
         status, first_raw = await _fetch_products_page_async(client, sem, first_slug, first_ref, page=1)
-        if status != 200 or not first_raw:
+        if status in (401, 403):
             raise ValueError(
                 "BigBasket cookie is invalid or expired (HTTP 403/empty). "
                 "Please update BB_COOKIE in .env with a fresh cookie from Chrome."
@@ -446,23 +454,36 @@ async def _scrape_async(threshold: int) -> list:
             if parsed:
                 all_products.append(parsed)
 
-        # Fetch page 1 of remaining categories + page 2 of first category concurrently
+        # Fetch page 1 of remaining categories + page 2 of first category (if page 1 had products)
         p1_tasks = [
             _fetch_products_page_async(client, sem, slug, referer, page=1)
             for _, slug, referer in CATEGORIES[1:]
         ]
-        first_p2_task = _fetch_products_page_async(client, sem, first_slug, first_ref, page=2)
-        p1_results = await asyncio.gather(first_p2_task, *p1_tasks)
+        if first_raw:
+            first_p2_task = _fetch_products_page_async(client, sem, first_slug, first_ref, page=2)
+            p1_results = await asyncio.gather(first_p2_task, *p1_tasks)
+            first_p2_raw = p1_results[0][1]
+            cat_p1_results = p1_results[1:]
+            for raw in first_p2_raw:
+                parsed = parse_product(raw)
+                if parsed:
+                    all_products.append(parsed)
+        else:
+            cat_p1_results = await asyncio.gather(*p1_tasks)
 
-        first_p2_raw = p1_results[0][1]
-        for raw in first_p2_raw:
-            parsed = parse_product(raw)
-            if parsed:
-                all_products.append(parsed)
+        if not first_raw and all(st in (204, 200) and not raw_list for st, raw_list in cat_p1_results):
+            if status in (204, 200):
+                raise StoreClosedError(
+                    "BigBasket returned no products across all categories (store likely closed for midnight)."
+                )
+            raise ValueError(
+                "BigBasket cookie is invalid or expired (HTTP 403/empty). "
+                "Please update BB_COOKIE in .env with a fresh cookie from Chrome."
+            )
 
         # Fetch page 2 only for categories whose page 1 returned products
         p2_tasks = []
-        for (_, slug, referer), (_, raw_list) in zip(CATEGORIES[1:], p1_results[1:]):
+        for (_, slug, referer), (_, raw_list) in zip(CATEGORIES[1:], cat_p1_results):
             for raw in raw_list:
                 parsed = parse_product(raw)
                 if parsed:
@@ -488,8 +509,8 @@ def scrape(threshold: int = 50) -> list:
     """Main scraper — called by main.py and backend/main.py."""
     print(f"\n[BigBasket] ── Starting scrape ──")
 
-    if not BB_COOKIE:
-        print("[BigBasket] ERROR: BB_COOKIE not set in .env")
+    if not _get_cookie():
+        print("[BigBasket] ERROR: BB_COOKIE not set in vault or .env")
         return []
 
     return asyncio.run(_scrape_async(threshold))

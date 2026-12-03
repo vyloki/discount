@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Discount Hunter Cookie Sync",
+  "version": "1.0.0",
+  "description": "Automatically syncs your logged-in BigBasket, Zepto, Blinkit, Swiggy Instamart, Amazon, and Flipkart cookies to Discount Hunter on Render.",
+  "permissions": [
+    "cookies",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://*.bigbasket.com/*",
+    "https://*.zepto.com/*",
+    "https://*.zeptonow.com/*",
+    "https://*.blinkit.com/*",
+    "https://*.swiggy.com/*",
+    "https://*.amazon.in/*",
+    "https://*.flipkart.com/*",
+    "https://*.onrender.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Discount Hunter Cookie Sync"
+  }
+}

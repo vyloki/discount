@@ -28,9 +28,23 @@ class User:
     location_pincode: Optional[str] = None
     location_lat: Optional[float] = None
     location_lng: Optional[float] = None
+    cookie_sync_token: Optional[str] = None
     is_active: bool = True
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+
+
+@dataclass
+class PlatformSession:
+    platform: str
+    cookie_header: str
+    extra: dict[str, str]
+    status: str = "unknown"
+    source: str = "none"
+    updated_by_user_id: Optional[int] = None
+    updated_at: Optional[datetime] = None
+    last_validated_at: Optional[datetime] = None
+    last_error: Optional[str] = None
 
 
 @dataclass

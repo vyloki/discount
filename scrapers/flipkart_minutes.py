@@ -17,6 +17,7 @@ from urllib.parse import quote_plus
 from dotenv import load_dotenv
 
 from core.browser import chromium_launch_options
+from core.cookie_manager import get_cookie
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -223,6 +224,10 @@ def _extract_products_from_page_fetch(payload: dict) -> list[dict]:
     return products
 
 
+def _get_cookie() -> str:
+    return get_cookie("flipkart_minutes", fallback=FLIPKART_COOKIE)
+
+
 def _launch_chrome_context(playwright):
     """Launches headless Chromium with Hyderabad geolocation and optional FLIPKART_COOKIE."""
     browser = playwright.chromium.launch(**chromium_launch_options())
@@ -239,11 +244,31 @@ def _launch_chrome_context(playwright):
         if route.request.resource_type in ("image", "media", "font")
         else route.continue_(),
     )
-    if FLIPKART_COOKIE:
-        cookies = _parse_cookie_header(FLIPKART_COOKIE)
+    cookie = _get_cookie()
+    if cookie:
+        cookies = _parse_cookie_header(cookie)
         if cookies:
             context.add_cookies(cookies)
     return browser, context
+
+
+def _raise_if_store_closed(body_text: str, pincode: str) -> None:
+    """Raise StoreClosedError if Flipkart Minutes reports the area/store is closed or unserviceable."""
+    lower = (body_text or "").lower()
+    if any(
+        marker in lower
+        for marker in (
+            "not serviceable",
+            "currently unavailable in your area",
+            "store is closed",
+            "closed for now",
+            "opens at",
+        )
+    ):
+        from core.service_hours import StoreClosedError
+
+        logger.warning(f"[Flipkart Minutes] Location {pincode} reported closed/not serviceable.")
+        raise StoreClosedError(f"Flipkart Minutes is currently closed/unserviceable for {pincode}.")
 
 
 def _ensure_hyperlocal_location(page, pincode: str = PINCODE) -> bool:
@@ -270,6 +295,8 @@ def _ensure_hyperlocal_location(page, pincode: str = PINCODE) -> bool:
     body_text = page.inner_text("body")
     if "are you a human" in body_text.lower() or "recaptcha" in page.url.lower():
         raise ValueError("Flipkart bot/CAPTCHA challenge encountered — refresh FLIPKART_COOKIE in .env from Chrome.")
+
+    _raise_if_store_closed(body_text, pincode)
 
     if "Location not set" not in body_text and page.get_by_text("Select delivery location").count() == 0:
         return True
@@ -298,9 +325,7 @@ def _ensure_hyperlocal_location(page, pincode: str = PINCODE) -> bool:
         page.wait_for_timeout(3000)
 
     updated_text = page.inner_text("body")
-    if "not serviceable" in updated_text.lower() or "currently unavailable in your area" in updated_text.lower():
-        logger.warning(f"[Flipkart Minutes] Location {pincode} reported not serviceable.")
-        return False
+    _raise_if_store_closed(updated_text, pincode)
 
     return "Location not set" not in updated_text
 

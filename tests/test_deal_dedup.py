@@ -1,3 +1,4 @@
+from datetime import datetime
 import sys
 import types
 
@@ -11,6 +12,14 @@ from core.deal_tracker import (
     commit_platform_snapshot,
     deal_identity_key,
     filter_unique_deals,
+)
+from core.service_hours import (
+    IST,
+    StoreClosedError,
+    is_platform_closed,
+    is_time_in_window,
+    parse_time_window,
+    should_preserve_empty_snapshot,
 )
 
 
@@ -237,3 +246,158 @@ def test_main_run_all_dedup_and_exception_preservation(tmp_path, monkeypatch):
     assert len(sent_messages) == 2
     assert "Paneer 200g" in sent_messages[0]
     assert "Milk 1L" not in sent_messages[0]
+
+
+def test_service_hours_windows_and_midnight_wrap(monkeypatch):
+    parsed = parse_time_window("23:30-06:00")
+    assert parsed is not None
+    start, end = parsed
+    assert is_time_in_window(datetime(2026, 12, 4, 23, 30, tzinfo=IST).time(), start, end) is True
+    assert is_time_in_window(datetime(2026, 12, 4, 1, 15, tzinfo=IST).time(), start, end) is True
+    assert is_time_in_window(datetime(2026, 12, 4, 6, 0, tzinfo=IST).time(), start, end) is False
+    assert is_time_in_window(datetime(2026, 12, 4, 14, 0, tzinfo=IST).time(), start, end) is False
+
+    monkeypatch.setenv("PLATFORM_CLOSED_HOURS", "bigbasket:00:00-06:00,flipkart-minutes:23:30-06:00")
+    monkeypatch.delenv("QUIET_HOURS", raising=False)
+
+    midnight = datetime(2026, 12, 4, 1, 0, tzinfo=IST)
+    morning = datetime(2026, 12, 4, 6, 30, tzinfo=IST)
+
+    assert is_platform_closed("bigbasket", now=midnight) == (True, "00:00-06:00")
+    assert is_platform_closed("flipkart_minutes", now=midnight) == (True, "23:30-06:00")
+    assert is_platform_closed("amazon", now=midnight) == (False, None)
+    assert is_platform_closed("bigbasket", now=morning) == (False, None)
+
+    monkeypatch.delenv("MIDNIGHT_PRESERVE_EMPTY_HOURS", raising=False)
+    assert should_preserve_empty_snapshot(now=midnight) is True
+    assert should_preserve_empty_snapshot(now=morning) is False
+
+
+def test_midnight_empty_fetch_preserves_snapshot_prevents_morning_spam(tmp_path, monkeypatch):
+    state_file = tmp_path / "midnight_state.json"
+    monkeypatch.setenv("DEAL_STATE_FILE", str(state_file))
+
+    night_deal = _deal(name="Basmati Rice 5kg", url="https://example.com/rice")
+    u1, c1, p1 = filter_unique_deals("instamart", [night_deal])
+    assert len(u1) == 1
+    commit_platform_snapshot("instamart", c1, p1, preserve_if_empty=False)
+
+    # Store closes at 1:00 AM and returns [] -> preserve_if_empty=True keeps snapshot
+    u_mid, c_mid, p_mid = filter_unique_deals("instamart", [])
+    assert u_mid == []
+    commit_platform_snapshot("instamart", c_mid, p_mid, preserve_if_empty=True)
+
+    # Store reopens at 6:30 AM with the exact same deal -> NOT re-sent!
+    u_am, _, _ = filter_unique_deals("instamart", [night_deal])
+    assert u_am == []
+
+    # If a genuinely new deal also appears at 6:30 AM, only the new deal is sent
+    new_am = _deal(name="Ghee 1L", url="https://example.com/ghee")
+    u_am2, _, _ = filter_unique_deals("instamart", [night_deal, new_am])
+    assert [d["name"] for d in u_am2] == ["Ghee 1L"]
+
+
+def test_main_handles_closed_hours_and_store_closed_error(tmp_path, monkeypatch):
+    import main as app_main
+
+    state_file = tmp_path / "closed_state.json"
+    monkeypatch.setenv("DEAL_STATE_FILE", str(state_file))
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "dummy-token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123456")
+
+    sent_messages: list[str] = []
+    recorded_errors: list[tuple] = []
+
+    class FakeBot:
+        def __init__(self, token: str):
+            self.token = token
+
+        async def send_message(self, chat_id: str, text: str, parse_mode: str, disable_web_page_preview: bool):
+            sent_messages.append(text)
+
+    monkeypatch.setattr(telegram_notifier, "Bot", FakeBot)
+    monkeypatch.setattr(app_main, "_resolve_db_user_id", lambda: 1)
+    monkeypatch.setattr(app_main, "_record_error_sync", lambda *args: recorded_errors.append(args))
+
+    # Seed prior snapshot for both platforms
+    bb_deal = _deal(name="BB Oats", platform="BigBasket", url="https://example.com/oats")
+    fk_deal = _deal(name="FK Mango", platform="Flipkart Minutes", url="https://example.com/mango")
+    _, c_bb, p_bb = filter_unique_deals("bigbasket", [bb_deal])
+    commit_platform_snapshot("bigbasket", c_bb, p_bb)
+    _, c_fk, p_fk = filter_unique_deals("flipkart_minutes", [fk_deal])
+    commit_platform_snapshot("flipkart_minutes", c_fk, p_fk)
+
+    bb_called = {"count": 0}
+
+    def bb_scrape(threshold: int = 50):
+        bb_called["count"] += 1
+        return [bb_deal]
+
+    def fk_scrape(threshold: int = 50):
+        raise StoreClosedError("Flipkart Minutes closed for midnight")
+
+    mods = {
+        "scrapers.fake_bb": types.SimpleNamespace(scrape=bb_scrape),
+        "scrapers.fake_fk": types.SimpleNamespace(scrape=fk_scrape),
+    }
+    monkeypatch.setattr(
+        app_main,
+        "PLATFORMS",
+        [
+            ("bigbasket", "scrapers.fake_bb", "BigBasket"),
+            ("flipkart_minutes", "scrapers.fake_fk", "Flipkart Minutes"),
+        ],
+    )
+    monkeypatch.setattr(app_main.importlib, "import_module", lambda path: mods[path])
+    monkeypatch.setattr(
+        app_main,
+        "is_platform_closed",
+        lambda key: (True, "00:00-06:00") if key == "bigbasket" else (False, None),
+    )
+
+    total = app_main.run_all(save_db=True)
+    assert total == 0
+    assert bb_called["count"] == 0  # Skipped before invoking scraper
+    assert sent_messages == []
+    assert recorded_errors == []
+
+    # Both snapshots remain intact when stores reopen with the same deals
+    u_bb, _, _ = filter_unique_deals("bigbasket", [bb_deal])
+    u_fk, _, _ = filter_unique_deals("flipkart_minutes", [fk_deal])
+    assert u_bb == []
+    assert u_fk == []
+
+
+def test_bigbasket_all_204_raises_store_closed_error(monkeypatch):
+    import asyncio
+    from scrapers import bigbasket
+
+    monkeypatch.setattr(bigbasket, "BB_COOKIE", "session=dummy")
+
+    class FakeResp:
+        def __init__(self, status_code: int):
+            self.status_code = status_code
+            self.headers = {"content-type": "application/json"}
+            self.content = b""
+
+        def json(self):
+            return {}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, *args, **kwargs):
+            return FakeResp(204)
+
+    monkeypatch.setattr(bigbasket.httpx, "AsyncClient", FakeAsyncClient)
+    with pytest.raises(StoreClosedError):
+        asyncio.run(bigbasket._scrape_async(50))
+
+

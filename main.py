@@ -9,6 +9,11 @@ import os
 from dotenv import load_dotenv
 from bot.telegram_notifier import send_unique_deals_batch
 from core.deal_tracker import commit_platform_snapshot, filter_unique_deals
+from core.service_hours import (
+    StoreClosedError,
+    is_platform_closed,
+    should_preserve_empty_snapshot,
+)
 
 load_dotenv()
 
@@ -32,9 +37,17 @@ def _run_platform(
     platform_key: str | None = None,
 ) -> tuple[list[dict], int]:
     """Run one scraper module and send Telegram alerts only for unique/new deals."""
+    key = platform_key or module_path.rsplit(".", 1)[-1]
+    closed, window_str = is_platform_closed(key)
+    if closed:
+        logging.info(
+            f"[{display_name}] Skipping scan — within closed service hours ({window_str} IST). "
+            "Preserving previous deal snapshot."
+        )
+        return [], 0
+
     scraper_mod = importlib.import_module(module_path)
     deals = scraper_mod.scrape(threshold=DISCOUNT_THRESHOLD)
-    key = platform_key or module_path.rsplit(".", 1)[-1]
 
     unique_deals, deduped_current, prev_map = filter_unique_deals(key, deals)
     if unique_deals:
@@ -51,7 +64,13 @@ def _run_platform(
             f"[{display_name}] No new unique deals (fetched={len(deduped_current)}) — skipping Telegram notification."
         )
 
-    commit_platform_snapshot(key, deduped_current, prev_map, failed_keys=failed_keys)
+    commit_platform_snapshot(
+        key,
+        deduped_current,
+        prev_map,
+        failed_keys=failed_keys,
+        preserve_if_empty=should_preserve_empty_snapshot(),
+    )
     return deals, sent_count
 
 
@@ -138,11 +157,23 @@ def run_all(save_db: bool = False):
     total_sent = 0
     for key, module_path, name in PLATFORMS:
         try:
+            closed, window_str = is_platform_closed(key)
+            if closed:
+                logging.info(
+                    f"[{name}] Skipping scan — within closed service hours ({window_str} IST). "
+                    "Preserving previous deal snapshot."
+                )
+                continue
             deals, sent_count = _run_platform(module_path, name, key)
             total += len(deals)
             total_sent += sent_count
             if save_db and target_user_id is not None:
                 _save_deals_sync(target_user_id, key, deals)
+        except StoreClosedError as closed_err:
+            logging.info(
+                f"[{name}] Store closed/unserviceable right now ({closed_err}) — "
+                "preserving previous snapshot and skipping Telegram/error log."
+            )
         except Exception as e:
             logging.error(f"[{name}] Scraper failed: {e}")
             if save_db and target_user_id is not None:

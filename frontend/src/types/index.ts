@@ -77,3 +77,32 @@ export interface PaginatedResponse<T> {
   total: number;
   total_pages: number;
 }
+
+export interface PlatformSessionInfo {
+  platform: string;
+  display_name: string;
+  has_cookie: boolean;
+  cookie_length: number;
+  cookie_preview: string;
+  status: string;
+  source: string;
+  optional_cookie: boolean;
+  domains: string[];
+  extra_keys: string[];
+  updated_at?: string | null;
+  last_validated_at?: string | null;
+  last_error?: string | null;
+}
+
+export interface SyncTokenInfo {
+  sync_token: string;
+  sync_endpoint: string;
+}
+
+export interface SessionValidateResult {
+  platform: string;
+  display_name: string;
+  valid: boolean;
+  status: string;
+  message: string;
+}

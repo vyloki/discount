@@ -18,6 +18,8 @@ import httpx
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
+from core.cookie_manager import get_cookie, get_extra
+
 load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -100,11 +102,20 @@ def _is_captcha_or_blocked(html: str, status_code: int) -> bool:
     return any(m in lower for m in markers)
 
 
+def _get_cookie() -> str:
+    return get_cookie("amazon", fallback=AMAZON_COOKIE)
+
+
+def _get_alm_brand_id() -> str:
+    return get_extra("amazon", "alm_brand_id", AMAZON_ALM_BRAND_ID)
+
+
 def create_session(use_cookie: bool = True) -> httpx.Client:
     """Creates an HTTP/2 httpx session configured for amazon.in."""
     headers = dict(HEADERS)
-    if use_cookie and AMAZON_COOKIE:
-        headers["cookie"] = AMAZON_COOKIE
+    cookie = _get_cookie()
+    if use_cookie and cookie:
+        headers["cookie"] = cookie
     return httpx.Client(
         headers=headers,
         timeout=25,
@@ -184,8 +195,8 @@ def validate_session(client: httpx.Client | None = None) -> bool:
     Validates AMAZON_COOKIE against Amazon Fresh / Now storefront.
     Returns True if authenticated Fresh session is active and not CAPTCHA-gated.
     """
-    if not AMAZON_COOKIE:
-        print("[Amazon] AMAZON_COOKIE is not set in .env")
+    if not _get_cookie():
+        print("[Amazon] AMAZON_COOKIE is not set in vault or .env")
         return False
 
     print("[Amazon] Validating AMAZON_COOKIE against Amazon Fresh...")
@@ -413,9 +424,10 @@ async def _scrape_async(threshold: int) -> list[dict]:
     """Validates Fresh directly on first category page (no duplicate fetch) and scrapes concurrently."""
     from core.filter import filter_deals
 
+    cookie = _get_cookie()
     headers = dict(HEADERS)
-    if AMAZON_COOKIE:
-        headers["cookie"] = AMAZON_COOKIE
+    if cookie:
+        headers["cookie"] = cookie
 
     sem = asyncio.Semaphore(3)
     all_products: list[dict] = []
@@ -434,7 +446,7 @@ async def _scrape_async(threshold: int) -> list[dict]:
     async with httpx.AsyncClient(headers=headers, timeout=25, follow_redirects=True, http2=True) as client:
         urls_to_fetch: list[tuple[str, str, bool]] = []
 
-        if AMAZON_COOKIE:
+        if cookie:
             # Probe first Fresh category directly — avoids redundant storefront + duplicate cat[0] fetch
             first_name, first_node = FRESH_CATEGORIES[0]
             first_url = f"{BASE_URL}/s?i=nowstore&rh=n%3A{first_node}&fs=true"
@@ -514,9 +526,10 @@ def scrape(threshold: int = 50) -> list[dict]:
 
 async def _search_product_async(query: str, limit: int = 10) -> list[dict]:
     """Runs nowstore and grocery search queries concurrently."""
+    cookie = _get_cookie()
     headers = dict(HEADERS)
-    if AMAZON_COOKIE:
-        headers["cookie"] = AMAZON_COOKIE
+    if cookie:
+        headers["cookie"] = cookie
     else:
         await asyncio.to_thread(_apply_guest_pincode_sync, headers, PINCODE)
 

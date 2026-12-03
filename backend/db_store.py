@@ -35,6 +35,7 @@ def _doc_to_user(doc: dict[str, Any]) -> User:
         location_pincode=doc.get("location_pincode"),
         location_lat=doc.get("location_lat"),
         location_lng=doc.get("location_lng"),
+        cookie_sync_token=doc.get("cookie_sync_token"),
         is_active=bool(doc.get("is_active", True)),
         created_at=doc.get("created_at"),
         updated_at=doc.get("updated_at"),
@@ -138,6 +139,18 @@ class MongoStore:
         db = self._db()
         await db["users"].create_index([("id", ASCENDING)], unique=True, name="uq_users_id")
         await db["users"].create_index([("email", ASCENDING)], unique=True, name="uq_users_email")
+        await db["users"].create_index(
+            [("cookie_sync_token", ASCENDING)],
+            unique=True,
+            sparse=True,
+            name="uq_users_sync_token",
+        )
+
+        await db["platform_sessions"].create_index(
+            [("platform", ASCENDING)],
+            unique=True,
+            name="uq_platform_sessions_platform",
+        )
 
         await db["deals"].create_index([("id", ASCENDING)], unique=True, name="uq_deals_id")
         await db["deals"].create_index(
@@ -752,3 +765,142 @@ class MongoStore:
             }
         )
         return error_id
+
+    # ── Platform Sessions & Sync Tokens ───────────────────────────────────
+
+    async def get_or_create_sync_token(self, user_id: int) -> str:
+        import secrets
+
+        doc = await self._db()["users"].find_one({"id": user_id}, {"cookie_sync_token": 1})
+        existing = (doc or {}).get("cookie_sync_token")
+        if existing:
+            return str(existing)
+
+        token = f"dh_sync_{secrets.token_urlsafe(32)}"
+        await self._db()["users"].update_one(
+            {"id": user_id},
+            {"$set": {"cookie_sync_token": token, "updated_at": utc_now()}},
+        )
+        return token
+
+    async def rotate_sync_token(self, user_id: int) -> str:
+        import secrets
+
+        token = f"dh_sync_{secrets.token_urlsafe(32)}"
+        await self._db()["users"].update_one(
+            {"id": user_id},
+            {"$set": {"cookie_sync_token": token, "updated_at": utc_now()}},
+        )
+        return token
+
+    async def get_user_by_sync_token(self, sync_token: str) -> Optional[User]:
+        cleaned = (sync_token or "").strip()
+        if not cleaned:
+            return None
+        doc = await self._db()["users"].find_one({"cookie_sync_token": cleaned, "is_active": True})
+        return _doc_to_user(doc) if doc else None
+
+    async def upsert_platform_session(
+        self,
+        *,
+        platform: str,
+        cookie_header: str,
+        extra: dict[str, Any] | None = None,
+        source: str = "extension",
+        status: str = "unknown",
+        updated_by_user_id: Optional[int] = None,
+    ) -> dict[str, Any]:
+        from core.cookie_manager import (
+            encrypt_secret,
+            extract_extra_from_cookie,
+            normalize_platform,
+            update_cache,
+        )
+
+        norm = normalize_platform(platform)
+        cleaned_cookie = (cookie_header or "").strip()
+        merged_extra = extract_extra_from_cookie(norm, cleaned_cookie, extra)
+        encrypted_extra = {k: encrypt_secret(v) for k, v in merged_extra.items() if v}
+        now = utc_now()
+
+        await self._db()["platform_sessions"].update_one(
+            {"platform": norm},
+            {
+                "$set": {
+                    "platform": norm,
+                    "cookie_encrypted": encrypt_secret(cleaned_cookie),
+                    "extra": encrypted_extra,
+                    "status": status,
+                    "source": source,
+                    "updated_by_user_id": updated_by_user_id,
+                    "updated_at": now,
+                    "last_error": None,
+                },
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+        )
+
+        result = {
+            "platform": norm,
+            "cookie_header": cleaned_cookie,
+            "extra": merged_extra,
+            "status": status,
+            "source": source,
+            "updated_at": now,
+            "last_validated_at": None,
+            "last_error": None,
+        }
+        update_cache(norm, result)
+        return result
+
+    async def list_platform_sessions(self) -> dict[str, dict[str, Any]]:
+        from core.cookie_manager import _decode_mongo_doc
+
+        docs = await self._db()["platform_sessions"].find({}).to_list(length=50)
+        sessions: dict[str, dict[str, Any]] = {}
+        for doc in docs:
+            decoded = _decode_mongo_doc(doc)
+            if decoded.get("platform"):
+                sessions[decoded["platform"]] = decoded
+        return sessions
+
+    async def mark_platform_session_status(
+        self,
+        *,
+        platform: str,
+        status: str,
+        error: Optional[str] = None,
+    ) -> None:
+        from core.cookie_manager import invalidate_cache, normalize_platform
+
+        norm = normalize_platform(platform)
+        now = utc_now()
+        await self._db()["platform_sessions"].update_one(
+            {"platform": norm},
+            {
+                "$set": {
+                    "platform": norm,
+                    "status": status,
+                    "last_validated_at": now,
+                    "last_error": error,
+                },
+                "$setOnInsert": {
+                    "cookie_encrypted": "",
+                    "extra": {},
+                    "source": "none",
+                    "created_at": now,
+                    "updated_at": None,
+                },
+            },
+            upsert=True,
+        )
+        invalidate_cache(norm)
+
+    async def delete_platform_session(self, platform: str) -> bool:
+        from core.cookie_manager import invalidate_cache, normalize_platform
+
+        norm = normalize_platform(platform)
+        res = await self._db()["platform_sessions"].delete_one({"platform": norm})
+        invalidate_cache(norm)
+        return res.deleted_count > 0

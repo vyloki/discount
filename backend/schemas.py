@@ -110,3 +110,53 @@ class ErrorLogResponse(BaseModel):
     occurred_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# Platform Session / Cookie Vault Schemas
+class SessionCookieItem(BaseModel):
+    name: str
+    value: str
+
+
+class PlatformSessionSyncItem(BaseModel):
+    platform: str
+    cookie_header: Optional[str] = None
+    cookies: Optional[list[SessionCookieItem]] = None
+    extra: Optional[dict[str, str]] = None
+
+
+class SessionsSyncRequest(BaseModel):
+    sessions: Optional[list[PlatformSessionSyncItem]] = None
+    platform: Optional[str] = None
+    cookie_header: Optional[str] = None
+    cookies: Optional[list[SessionCookieItem]] = None
+    extra: Optional[dict[str, str]] = None
+    source: str = "extension"
+    validate_after_sync: bool = False
+
+
+class PlatformSessionUpdateRequest(BaseModel):
+    cookie_header: str
+    extra: Optional[dict[str, str]] = None
+    validate_after_save: bool = False
+
+
+class PlatformSessionResponse(BaseModel):
+    platform: str
+    display_name: str
+    has_cookie: bool
+    cookie_length: int
+    cookie_preview: str
+    status: str
+    source: str
+    optional_cookie: bool
+    domains: list[str]
+    extra_keys: list[str]
+    updated_at: Optional[datetime] = None
+    last_validated_at: Optional[datetime] = None
+    last_error: Optional[str] = None
+
+
+class SyncTokenResponse(BaseModel):
+    sync_token: str
+    sync_endpoint: str

@@ -16,6 +16,8 @@ import logging
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
+from core.cookie_manager import get_cookie, get_extra
+
 load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,18 @@ CATEGORIES = [
 ]
 
 
+def _get_cookie() -> str:
+    return get_cookie("blinkit", fallback=BLINKIT_COOKIE)
+
+
+def _get_auth_key() -> str:
+    return get_extra("blinkit", "auth_key", BLINKIT_AUTH_KEY)
+
+
+def _get_device_id() -> str:
+    return get_extra("blinkit", "device_id", BLINKIT_DEVICE_ID)
+
+
 def build_headers() -> dict:
     """Builds browser-matching headers with session tokens and device IDs."""
     return {
@@ -55,9 +69,9 @@ def build_headers() -> dict:
         "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
         "app_client": "consumer_web",
         "app_version": "52434332",
-        "auth_key": BLINKIT_AUTH_KEY,
-        "device_id": BLINKIT_DEVICE_ID,
-        "cookie": BLINKIT_COOKIE,
+        "auth_key": _get_auth_key(),
+        "device_id": _get_device_id(),
+        "cookie": _get_cookie(),
         "origin": BASE_URL,
         "referer": f"{BASE_URL}/",
     }
@@ -78,8 +92,8 @@ def validate_session(client=None) -> bool:
     """
     Validates the Blinkit session and cookie against Hyderabad delivery coverage.
     """
-    if not BLINKIT_COOKIE:
-        print("[Blinkit] BLINKIT_COOKIE is not set in .env")
+    if not _get_cookie():
+        print("[Blinkit] BLINKIT_COOKIE is not set in vault or .env")
         return False
 
     print("[Blinkit] Validating session credentials for Hyderabad...")
@@ -365,8 +379,8 @@ def scrape(threshold: int = 50) -> list:
     """
     print("\n[Blinkit] ── Starting scrape ──")
 
-    if not BLINKIT_COOKIE:
-        msg = "BLINKIT_COOKIE is not configured in .env. Please copy fresh cookie from blinkit.com in Chrome."
+    if not _get_cookie():
+        msg = "BLINKIT_COOKIE is not configured in vault or .env. Please sync cookies from blinkit.com in Chrome."
         print(f"[Blinkit] {msg}")
         raise ValueError(msg)
 

@@ -139,11 +139,17 @@ def commit_platform_snapshot(
     prev_map: dict[str, dict[str, Any]],
     failed_keys: set[str] | None = None,
     state_file: Path | str | None = None,
+    preserve_if_empty: bool = False,
 ) -> None:
     """
     Persist the current fetch snapshot for a platform after Telegram delivery.
     Any deal that failed to send keeps its prior state so it can be retried next fetch.
+    When preserve_if_empty is True and deduped_current is empty, keep prev_map intact
+    so midnight/closed-store downtime does not wipe prior deals and cause morning repeats.
     """
+    if preserve_if_empty and not deduped_current and prev_map:
+        return
+
     path = get_state_file(state_file)
     norm_plat = normalize_platform_key(platform_key)
     now_iso = datetime.now(timezone.utc).isoformat()

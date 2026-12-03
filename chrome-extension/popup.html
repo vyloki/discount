@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Discount Hunter Cookie Sync</title>
+    <style>
+      body {
+        width: 340px;
+        margin: 0;
+        padding: 16px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #0f1117;
+        color: #f4f4f5;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0 0 4px;
+      }
+      p.sub {
+        font-size: 12px;
+        color: #a1a1aa;
+        margin: 0 0 14px;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        color: #d4d4d8;
+        margin-bottom: 4px;
+      }
+      input[type="text"],
+      input[type="password"] {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid #27272a;
+        background: #18181b;
+        color: #f4f4f5;
+        font-size: 12px;
+        margin-bottom: 10px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+        font-size: 12px;
+        color: #d4d4d8;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+      }
+      button {
+        flex: 1;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #saveBtn {
+        background: #27272a;
+        color: #f4f4f5;
+      }
+      #syncBtn {
+        background: #22c55e;
+        color: #052e16;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .status {
+        margin-top: 12px;
+        padding: 10px;
+        border-radius: 8px;
+        background: #18181b;
+        border: 1px solid #27272a;
+        font-size: 11px;
+        line-height: 1.45;
+        color: #a1a1aa;
+        word-break: break-word;
+      }
+      .status.ok {
+        border-color: #166534;
+        color: #86efac;
+      }
+      .status.error {
+        border-color: #7f1d1d;
+        color: #fca5a5;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Discount Hunter Cookie Sync</h1>
+    <p class="sub">Auto-syncs cookies from Chrome to your Render Cookie Vault.</p>
+
+    <label for="apiUrl">Sync Endpoint URL</label>
+    <input
+      id="apiUrl"
+      type="text"
+      placeholder="https://your-app.onrender.com/api/sessions/sync"
+    />
+
+    <label for="syncToken">Sync Token</label>
+    <input id="syncToken" type="password" placeholder="dh_sync_..." />
+
+    <label class="row">
+      <input id="autoSync" type="checkbox" checked />
+      <span>Auto-sync whenever platform cookies update</span>
+    </label>
+
+    <div class="actions">
+      <button id="saveBtn" type="button">Save Config</button>
+      <button id="syncBtn" type="button">Sync All Now</button>
+    </div>
+
+    <div id="statusBox" class="status">Not synced yet.</div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

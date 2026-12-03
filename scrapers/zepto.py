@@ -26,6 +26,8 @@ import json
 import re
 from dotenv import load_dotenv
 
+from core.cookie_manager import get_cookie, get_extra, persist_refreshed_session
+
 load_dotenv()
 
 ZEPTO_COOKIE      = (os.getenv("ZEPTO_COOKIE") or "").strip()
@@ -103,6 +105,22 @@ CATEGORIES = [
 CDN_BASE = "https://cdn.zeptonow.com/production"
 
 
+def _get_cookie() -> str:
+    return get_cookie("zepto", fallback=ZEPTO_COOKIE)
+
+
+def _get_xsrf_token() -> str:
+    return get_extra("zepto", "xsrf_token", ZEPTO_XSRF_TOKEN)
+
+
+def _get_csrf_secret() -> str:
+    return get_extra("zepto", "csrf_secret", ZEPTO_CSRF_SECRET)
+
+
+def _get_session_id() -> str:
+    return get_extra("zepto", "session_id", ZEPTO_SESSION_ID)
+
+
 def build_headers(cn_slug: str, sc_slug: str, cat_id: str, sub_cat_id: str) -> dict:
     """
     Builds headers for Zepto Next.js RSC page requests.
@@ -164,14 +182,14 @@ def build_headers(cn_slug: str, sc_slug: str, cat_id: str, sub_cat_id: str) -> d
         "sec-fetch-site":         "same-origin",
         "traceparent":            "00-" + "0" * 32 + "-" + "0" * 16 + "-01",
         "priority":               "u=1, i",
-        "cookie":                 ZEPTO_COOKIE,
+        "cookie":                 _get_cookie(),
     }
 
 
 def create_session() -> httpx.Client:
     """Creates httpx session for Zepto page requests."""
-    if not ZEPTO_COOKIE:
-        raise ValueError("ZEPTO_COOKIE not set in .env")
+    if not _get_cookie():
+        raise ValueError("ZEPTO_COOKIE not set in vault or .env")
 
     client = httpx.Client(
         timeout=30,
@@ -205,8 +223,9 @@ def auto_refresh_cookie() -> bool:
 
         # Extract the minimal cookies needed to stay logged in
         # (refreshToken + user_id are long-lived — they don't expire hourly)
+        current_cookie = _get_cookie()
         persist_cookies = {}
-        for part in ZEPTO_COOKIE.split(";"):
+        for part in current_cookie.split(";"):
             part = part.strip()
             if "=" in part:
                 k, v = part.split("=", 1)
@@ -301,15 +320,20 @@ def auto_refresh_cookie() -> bool:
 
         ZEPTO_CSRF_SECRET = fresh_cookies.get("csrfSecret", ZEPTO_CSRF_SECRET)
 
-        # Write fresh values back to .env so next run uses them
-        _update_env_file({
-            "ZEPTO_COOKIE":       new_cookie_str,
-            "ZEPTO_SESSION_ID":   ZEPTO_SESSION_ID,
-            "ZEPTO_XSRF_TOKEN":   ZEPTO_XSRF_TOKEN,
-            "ZEPTO_CSRF_SECRET":  ZEPTO_CSRF_SECRET,
-        })
+        # Write fresh values back to vault (MongoDB + cache) and .env so next run uses them
+        persist_refreshed_session(
+            "zepto",
+            new_cookie_str,
+            extra={
+                "session_id": ZEPTO_SESSION_ID,
+                "xsrf_token": ZEPTO_XSRF_TOKEN,
+                "csrf_secret": ZEPTO_CSRF_SECRET,
+            },
+            source="auto_refresh",
+            status="valid",
+        )
 
-        print("[Zepto] Cookies auto-refreshed and saved to .env ✓")
+        print("[Zepto] Cookies auto-refreshed and saved ✓")
         return True
 
     except ImportError:
@@ -679,8 +703,8 @@ def scrape(threshold: int = 50) -> list:
     """Main Zepto scraper — called by main.py and backend/main.py."""
     print(f"\n[Zepto] ── Starting scrape ──")
 
-    if not ZEPTO_COOKIE:
-        print("[Zepto] ERROR: ZEPTO_COOKIE not set in .env")
+    if not _get_cookie():
+        print("[Zepto] ERROR: ZEPTO_COOKIE not set in vault or .env")
         return []
 
     return asyncio.run(_scrape_async(threshold))
@@ -695,7 +719,8 @@ def search_product(query: str, limit: int = 10) -> list[dict]:
     print(f"[Zepto Search] Searching for: {query}")
     results = []
 
-    if not ZEPTO_COOKIE:
+    cookie = _get_cookie()
+    if not cookie:
         print("[Zepto Search] ZEPTO_COOKIE not set")
         return results
 
@@ -709,7 +734,7 @@ def search_product(query: str, limit: int = 10) -> list[dict]:
                 "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
                 "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
-                "cookie": ZEPTO_COOKIE,
+                "cookie": cookie,
                 "rsc": "1",
             }
 

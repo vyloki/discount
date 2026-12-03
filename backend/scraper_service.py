@@ -4,6 +4,8 @@ import asyncio
 import importlib
 from typing import Optional
 
+from core.cookie_manager import classify_cookie_error, get_cookie
+
 from .database import get_store
 from .routes.deals_routes import classify_deal
 
@@ -189,6 +191,13 @@ async def run_and_save_platform(
             scan_type=scan_type,
         )
 
+        if get_cookie(normalized):
+            await store.mark_platform_session_status(
+                platform=normalized,
+                status="valid",
+                error=None,
+            )
+
         return {
             "platform": normalized,
             "deals_found": saved_count,
@@ -196,6 +205,12 @@ async def run_and_save_platform(
             "success": True,
         }
     except Exception as exc:
+        if classify_cookie_error(exc):
+            await store.mark_platform_session_status(
+                platform=normalized,
+                status="expired",
+                error=str(exc),
+            )
         await _record_failed_scan(
             user_id=current_user.id,
             normalized_platform=normalized,
