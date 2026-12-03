@@ -1,5 +1,5 @@
 services:
-  # 1. FastAPI Backend API (Python Web Service)
+  # 1. Single-Instance Full-Stack Web Service (FastAPI API + Next.js UI from frontend/out)
   - type: web
     name: discount-hunter-api
     runtime: python
@@ -27,27 +27,7 @@ services:
       - key: LNG
         value: "78.3578"
 
-  # 2. Next.js Frontend (Render Static Site — $0, 0 compute hours, never sleeps)
-  - type: web
-    name: discount-hunter-web
-    runtime: static
-    rootDir: frontend
-    buildCommand: npm ci && npm run build
-    staticPublishPath: ./out
-    envVars:
-      - key: NEXT_OUTPUT_EXPORT
-        value: "true"
-      - key: NEXT_PUBLIC_API_URL
-        fromService:
-          type: web
-          name: discount-hunter-api
-          envVarKey: RENDER_EXTERNAL_URL
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-
-  # 3. Keep-Alive Cron Job (pings /health every 10 min to prevent 15-min free tier sleep)
+  # 2. Keep-Alive Cron Job (pings /health every 10 min to prevent 15-min free tier sleep)
   # Note: Render Cron Jobs require a paid plan (starter = $1/month minimum).
   - type: cron
     name: discount-hunter-keepalive

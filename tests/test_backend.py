@@ -603,3 +603,45 @@ def test_scheduled_scraper_persistence_and_cli_help(client, auth_headers):
     )
     assert "--once" in help_proc.stdout
     assert "--save-db" in help_proc.stdout
+
+
+def test_same_instance_ui_and_api_prefix(client, auth_headers):
+    # API routes work under /api/* prefix
+    health_res = client.get("/api/health")
+    assert health_res.status_code == 200
+    assert health_res.json()["status"] == "healthy"
+
+    me_res = client.get("/api/auth/me", headers=auth_headers)
+    assert me_res.status_code == 200
+
+    deals_api_res = client.get("/api/deals/", headers=auth_headers)
+    assert deals_api_res.status_code == 200
+    assert "data" in deals_api_res.json()
+
+    # Browser HTML requests receive exported UI pages (even on /deals/ which shares API path)
+    html_headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+    root_html = client.get("/", headers=html_headers)
+    assert root_html.status_code == 200
+    assert "text/html" in root_html.headers["content-type"]
+    assert "DiscountHunter" in root_html.text
+
+    deals_html = client.get("/deals/", headers=html_headers)
+    assert deals_html.status_code == 200
+    assert "text/html" in deals_html.headers["content-type"]
+
+    login_html = client.get("/login", headers=html_headers)
+    assert login_html.status_code == 200
+    assert "text/html" in login_html.headers["content-type"]
+
+    # Exported Next.js RSC .txt payload under /deals/ is served directly (not treated as deal_id)
+    rsc_res = client.get("/deals/index.txt")
+    assert rsc_res.status_code == 200
+
+    # Non-HTML API calls to /deals/ still reach the JSON API
+    deals_json_res = client.get("/deals/", headers=auth_headers)
+    assert deals_json_res.status_code == 200
+    assert "data" in deals_json_res.json()
+
+    # Path traversal is never served from frontend/out
+    traversal_res = client.get("/../backend/main.py", headers=html_headers)
+    assert traversal_res.status_code == 404

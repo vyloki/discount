@@ -26,6 +26,7 @@ interface SidebarProps {
 
 export function Sidebar({ collapsible }: SidebarProps) {
   const pathname = usePathname();
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   const { logout } = useAuth();
 
   return (
@@ -48,14 +49,14 @@ export function Sidebar({ collapsible }: SidebarProps) {
           href="/deals"
           icon={TagIcon}
           selectedIcon={TagIconSolid}
-          isSelected={pathname === '/deals'}
+          isSelected={normalizedPath === '/deals'}
         />
         <SideNavItem
           label="Price Compare"
           href="/search"
           icon={MagnifyingGlassIcon}
           selectedIcon={MagnifyingGlassIconSolid}
-          isSelected={pathname === '/search'}
+          isSelected={normalizedPath === '/search'}
         />
         <SideNavItem
           label="Settings"
@@ -63,7 +64,7 @@ export function Sidebar({ collapsible }: SidebarProps) {
           icon={Cog6ToothIcon}
           selectedIcon={Cog6ToothIconSolid}
           isSelected={
-            pathname === '/settings' || pathname.startsWith('/settings/')
+            normalizedPath === '/settings' || normalizedPath.startsWith('/settings/')
           }
         />
       </SideNavSection>
