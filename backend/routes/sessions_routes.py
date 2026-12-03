@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from core.cookie_manager import (
     PLATFORM_SPECS,
+    _load_from_env,
     cookies_list_to_header,
     get_platform_session,
     mark_session_status_sync,
@@ -176,11 +177,23 @@ async def list_sessions(current_user=Depends(get_current_user)):
         if key in db_sessions and db_sessions[key].get("cookie_header"):
             session_data = db_sessions[key]
         else:
-            session_data = get_platform_session(key, bypass_cache=True)
-            if key in db_sessions and not session_data.get("cookie_header"):
+            env_data = _load_from_env(PLATFORM_SPECS[key])
+            if env_data.get("cookie_header"):
+                session_data = env_data
+            elif key in db_sessions:
                 session_data = db_sessions[key]
+            else:
+                session_data = env_data
         items.append(_serialize_session(key, session_data))
     return items
+
+
+def _external_sync_endpoint(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
+    if host:
+        return f"{proto}://{host}/api/sessions/sync"
+    return f"{str(request.base_url).rstrip('/')}/api/sessions/sync"
 
 
 @router.get("/sync-token", response_model=SyncTokenResponse)
@@ -188,10 +201,9 @@ async def get_sync_token(request: Request, current_user=Depends(get_current_user
     """Get or create the persistent extension sync token for the current user."""
     store = get_store()
     token = await store.get_or_create_sync_token(current_user.id)
-    base_url = str(request.base_url).rstrip("/")
     return SyncTokenResponse(
         sync_token=token,
-        sync_endpoint=f"{base_url}/api/sessions/sync",
+        sync_endpoint=_external_sync_endpoint(request),
     )
 
 
@@ -200,10 +212,9 @@ async def rotate_sync_token(request: Request, current_user=Depends(get_current_u
     """Rotate the persistent extension sync token."""
     store = get_store()
     token = await store.rotate_sync_token(current_user.id)
-    base_url = str(request.base_url).rstrip("/")
     return SyncTokenResponse(
         sync_token=token,
-        sync_endpoint=f"{base_url}/api/sessions/sync",
+        sync_endpoint=_external_sync_endpoint(request),
     )
 
 

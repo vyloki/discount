@@ -220,59 +220,76 @@ function CookieVaultSection() {
               </Text>
             </HStack>
 
-            <Grid columns={{ minWidth: 260, max: 2 }} gap={3}>
+            <Grid columns={{ minWidth: 280, max: 2 }} gap={4}>
               <VStack gap={2}>
                 <Text size="xsm" color="secondary">
                   1. Sync Endpoint URL (paste into Chrome extension)
                 </Text>
-                <HStack gap={2} vAlign="center">
-                  <TextInput
-                    label="Sync Endpoint"
-                    isLabelHidden
-                    value={resolvedSyncEndpoint}
-                    isReadOnly
-                    width="100%"
-                  />
-                  <Button
-                    variant="secondary"
-                    label="Copy"
-                    icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                    onClick={() => copyText(resolvedSyncEndpoint, 'Sync Endpoint URL')}
-                  />
-                </HStack>
+                <div className="flex items-center gap-2 w-full">
+                  <div className="flex-1 min-w-0">
+                    <TextInput
+                      label="Sync Endpoint"
+                      isLabelHidden
+                      value={resolvedSyncEndpoint}
+                      isReadOnly
+                      width="100%"
+                    />
+                  </div>
+                  <div className="shrink-0">
+                    <Button
+                      variant="secondary"
+                      label="Copy"
+                      icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
+                      onClick={() => copyText(resolvedSyncEndpoint, 'Sync Endpoint URL')}
+                    />
+                  </div>
+                </div>
               </VStack>
 
               <VStack gap={2}>
                 <Text size="xsm" color="secondary">
                   2. Persistent Sync Token (never expires; rotate anytime)
                 </Text>
-                <HStack gap={2} vAlign="center">
-                  <TextInput
-                    label="Sync Token"
-                    isLabelHidden
-                    value={syncTokenQuery.isLoading ? 'Loading...' : showToken ? rawToken : maskedToken}
-                    isReadOnly
-                    width="100%"
-                  />
-                  <Button
-                    variant="secondary"
-                    label={showToken ? 'Hide' : 'Show'}
-                    onClick={() => setShowToken((prev) => !prev)}
-                  />
-                  <Button
-                    variant="secondary"
-                    label="Copy"
-                    isDisabled={!rawToken}
-                    icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                    onClick={() => copyText(rawToken, 'Sync Token')}
-                  />
-                  <Button
-                    variant="secondary"
-                    label="Rotate"
-                    isLoading={rotateTokenMutation.isPending}
-                    onClick={handleRotateToken}
-                  />
-                </HStack>
+                <div className="flex items-center gap-2 w-full">
+                  <div className="flex-1 min-w-0">
+                    <TextInput
+                      label="Sync Token"
+                      isLabelHidden
+                      value={
+                        syncTokenQuery.isLoading
+                          ? 'Loading...'
+                          : syncTokenQuery.isError
+                            ? 'Failed to load token'
+                            : showToken
+                              ? rawToken
+                              : maskedToken
+                      }
+                      isReadOnly
+                      width="100%"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      label={showToken ? 'Hide' : 'Show'}
+                      isDisabled={!rawToken}
+                      onClick={() => setShowToken((prev) => !prev)}
+                    />
+                    <Button
+                      variant="secondary"
+                      label="Copy"
+                      isDisabled={!rawToken}
+                      icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
+                      onClick={() => copyText(rawToken, 'Sync Token')}
+                    />
+                    <Button
+                      variant="secondary"
+                      label="Rotate"
+                      isLoading={rotateTokenMutation.isPending}
+                      onClick={handleRotateToken}
+                    />
+                  </div>
+                </div>
               </VStack>
             </Grid>
 
@@ -295,6 +312,23 @@ function CookieVaultSection() {
             </Card>
           ))}
         </Grid>
+      ) : sessionsQuery.isError ? (
+        <Card padding={4}>
+          <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+            <Text size="sm" className="text-red-400">
+              Could not load platform sessions from the API. Click Retry or refresh.
+            </Text>
+            <Button
+              variant="secondary"
+              label="Retry"
+              icon={<Icon icon={ArrowPathIcon} size="sm" />}
+              onClick={() => {
+                sessionsQuery.refetch();
+                syncTokenQuery.refetch();
+              }}
+            />
+          </HStack>
+        </Card>
       ) : (
         <Grid columns={{ minWidth: 280, max: 2 }} gap={4}>
           {(sessionsQuery.data || []).map((session) => {
